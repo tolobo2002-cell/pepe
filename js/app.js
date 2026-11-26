@@ -200,7 +200,7 @@ function shellHTML() {
     <header class="topbar">
       <h1 id="title"></h1><div class="grow"></div>
       <div class="search ${isMobile() ? 'collapsed' : ''}" id="search">${I('search')}<input id="q" type="search" placeholder="Buscar tareas y eventos" aria-label="Buscar" autocomplete="off"><div class="search-results" id="results" hidden></div></div>
-      <button class="btn assist-btn" id="assist" aria-label="Asistente">${I('magic')}<span>Asistente</span></button>
+      ${CONFIG.assistant ? `<button class="btn assist-btn" id="assist" aria-label="Asistente">${I('magic')}<span>Asistente</span></button>` : ''}
     </header>
     <section class="view" id="view"></section>
   </main>
@@ -215,7 +215,7 @@ function bindShell() {
     const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
   });
   $('#fab').addEventListener('click', () => quickAdd(ctxDefaults()));
-  $('#assist').addEventListener('click', openAssistant);
+  $('#assist')?.addEventListener('click', openAssistant);
   const q = $('#q'), sbox = $('#search');
   q.addEventListener('focus', () => sbox.classList.remove('collapsed'));
   q.addEventListener('blur', () => setTimeout(() => { if (!q.value && isMobile()) sbox.classList.add('collapsed'); $('#results').hidden = true; }, 200));
