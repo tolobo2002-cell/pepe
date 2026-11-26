@@ -49,6 +49,15 @@ create table if not exists public.notification_queue (
 );
 create index if not exists queue_due_idx on public.notification_queue(fire_at) where sent_at is null;
 
+-- uso diario del asistente (para el límite de mensajes por persona)
+create table if not exists public.assistant_usage (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  day date not null,
+  count int not null default 0,
+  primary key (user_id, day)
+);
+alter table public.assistant_usage enable row level security;
+
 alter table public.profiles enable row level security;
 alter table public.categories enable row level security;
 alter table public.items enable row level security;

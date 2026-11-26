@@ -200,6 +200,7 @@ function shellHTML() {
     <header class="topbar">
       <h1 id="title"></h1><div class="grow"></div>
       <div class="search ${isMobile() ? 'collapsed' : ''}" id="search">${I('search')}<input id="q" type="search" placeholder="Buscar tareas y eventos" aria-label="Buscar" autocomplete="off"><div class="search-results" id="results" hidden></div></div>
+      <button class="btn assist-btn" id="assist" aria-label="Asistente">${I('magic')}<span>Asistente</span></button>
     </header>
     <section class="view" id="view"></section>
   </main>
@@ -214,6 +215,7 @@ function bindShell() {
     const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
   });
   $('#fab').addEventListener('click', () => quickAdd(ctxDefaults()));
+  $('#assist').addEventListener('click', openAssistant);
   const q = $('#q'), sbox = $('#search');
   q.addEventListener('focus', () => sbox.classList.remove('collapsed'));
   q.addEventListener('blur', () => setTimeout(() => { if (!q.value && isMobile()) sbox.classList.add('collapsed'); $('#results').hidden = true; }, 200));
@@ -1120,6 +1122,100 @@ function startResize(e, src, o) {
     toast(`Duración: ${D.fmtDur(end - s)}`, () => restore([before]));
   };
   document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up);
+}
+
+
+// ---------- ASISTENTE (chat) ----------
+const chat = { messages: [], busy: false };
+try { const c = JSON.parse(sessionStorage.getItem('pm:chat') || '[]'); if (Array.isArray(c)) chat.messages = c; } catch { }
+const saveChat = () => { try { sessionStorage.setItem('pm:chat', JSON.stringify(chat.messages.slice(-30))); } catch { } };
+
+function agendaContext() {
+  const t = today();
+  const occ = D.expand(store.items, addDays(t, -7), addDays(t, 45)).slice(0, 250);
+  const row = (o) => ({ key: o.key, type: o.item.type, title: o.item.title, date: o.date, start: o.start, end: o.end, category: cat(o.item.categoryId)?.name || null, priority: o.item.priority, status: o.status, fixed: !!o.item.fixed, repeats: o.recurring ? o.item.repeat.freq : 'none', due: o.item.due || null });
+  const now = new Date();
+  return {
+    today: t, weekday: D.DAY_NAMES[now.getDay()], now: now.toTimeString().slice(0, 5), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    name: store.settings.name || null, categories: store.categories.map((c) => c.name),
+    workday: `${D.pad(store.settings.dayStart)}:00-${D.pad(store.settings.dayEnd)}:00`, breaks: store.settings.breaks, maxHoursPerDay: store.settings.maxLoadHours,
+    activities: occ.map(row),
+    undated_tasks: store.items.filter((i) => i.type === 'task' && !i.date && i.status !== 'done').slice(0, 50).map((i) => row(bareOcc(i))),
+  };
+}
+
+function actionLabel(a) {
+  const verb = { create: 'Crear', update: 'Cambiar', delete: 'Eliminar' }[a.op];
+  return `${verb}: ${a.summary || a.title || ''}`;
+}
+function applyAction(a) {
+  const catId = a.category ? store.categories.find((c) => c.name.toLowerCase() === a.category.toLowerCase())?.id || null : null;
+  const repeat = a.repeat_freq && a.repeat_freq !== 'none' ? { freq: a.repeat_freq, interval: 1, days: a.repeat_days || [], until: null } : null;
+  if (a.op === 'create') {
+    const it = blankItem(a.type || 'task');
+    Object.assign(it, { title: a.title || 'Sin título', date: a.date || null, start: a.date ? a.start || null : null, end: a.date && a.type !== 'reminder' ? a.end || null : null, categoryId: catId, priority: a.priority || 'none', due: a.due || null, notes: a.notes || '' });
+    if (it.type === 'reminder' && it.date && !it.start) it.start = '09:00';
+    if (it.start && !it.end && it.type !== 'reminder') it.end = fromMin(toMin(it.start) + 60);
+    if (!it.start) it.alerts = [];
+    if (repeat) it.repeat = repeat;
+    store.saveItem(it); return { undo: () => store.deleteItem(it.id) };
+  }
+  const o = a.key ? findOcc(a.key) : null;
+  if (!o) throw new Error('No encuentro esa actividad');
+  const before = snap(o.item);
+  if (a.op === 'delete') { if (o.recurring) { const it = store.item(o.id); it.exceptions = { ...(it.exceptions || {}), [o.orig]: { deleted: true } }; store.saveItem(it); } else store.deleteItem(o.id); return { undo: () => { before.deleted = false; store.saveItem(before); } }; }
+  const timePatch = {};
+  for (const k of ['date', 'start', 'end']) if (a[k] !== null && a[k] !== undefined) timePatch[k] = a[k];
+  if (Object.keys(timePatch).length) changeOcc(o, timePatch, 'one');
+  const it = store.item(o.id); let changed = false;
+  if (a.title) { it.title = a.title; changed = true; }
+  if (a.priority) { it.priority = a.priority; changed = true; }
+  if (catId) { it.categoryId = catId; changed = true; }
+  if (a.due) { it.due = a.due; changed = true; }
+  if (a.notes) { it.notes = a.notes; changed = true; }
+  if (a.type) { it.type = a.type; changed = true; }
+  if (changed) store.saveItem(it);
+  return { undo: () => store.saveItem(before) };
+}
+
+function openAssistant() {
+  const ready = store.mode === 'cloud' && CONFIG.assistant !== false;
+  const s = sheet({ title: 'Asistente', wide: true, body: `<div class="chat" id="chat"></div>`, foot: ready ? `<form id="chat-form" class="chat-form"><input class="input" id="chat-in" placeholder="Ej.: Organízame la semana: gimnasio L, X y V y estudiar 2 h cada tarde" autocomplete="off" aria-label="Escribe al asistente"><button class="btn primary" type="submit" aria-label="Enviar">${I('arrow')}</button></form>` : '' });
+  const box = $('#chat', s.el);
+  const draw = () => {
+    if (!ready) { box.innerHTML = `<div class="empty">El asistente funciona cuando entras con tu cuenta. ${hasBackend() ? 'Inicia sesión desde Ajustes.' : 'Se activará en cuanto la app esté conectada a su servidor.'}</div>`; return; }
+    box.innerHTML = (chat.messages.length ? '' : `<div class="chat-hello"><b>¿Qué quieres planificar?</b><span>Puedo crear actividades, mover cosas, organizarte la semana o decirte qué tienes pendiente. Siempre te enseño los cambios antes de guardarlos.</span><div class="chips">${['¿Qué tengo mañana?', 'Organízame la semana que viene', 'Ponme gimnasio lunes, miércoles y viernes a las 18:30', '¿Qué tareas tengo atrasadas?'].map((q) => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`) +
+      chat.messages.map((m, mi) => `<div class="bubble ${m.role}">${esc(m.content).replace(/\n/g, '<br>')}${(m.actions || []).length ? `<div class="acts">${m.actions.map((a, ai) => `<div class="act ${a.state || ''}"><span>${esc(actionLabel(a))}</span>${a.state === 'done' ? '<span class="pill green">Hecho</span>' : a.state === 'no' ? '<span class="pill muted">Descartado</span>' : a.state === 'err' ? '<span class="pill urgent">No se pudo</span>' : `<button class="btn sm" data-no="${mi}:${ai}">Descartar</button><button class="btn sm primary" data-yes="${mi}:${ai}">Aceptar</button>`}</div>`).join('')}${m.actions.filter((a) => !a.state).length > 1 ? `<button class="btn sm primary" data-all="${mi}">Aceptar todo</button>` : ''}</div>` : ''}</div>`).join('') +
+      (chat.busy ? '<div class="bubble assistant typing"><i></i><i></i><i></i></div>' : '');
+    box.scrollTop = box.scrollHeight;
+  };
+  const accept = (mi, ai) => { const a = chat.messages[mi].actions[ai]; try { applyAction(a); a.state = 'done'; } catch (e) { a.state = 'err'; toast(e.message); } };
+  box.onclick = (e) => {
+    const q = e.target.closest('[data-q]'); if (q) { send(q.dataset.q); return; }
+    const y = e.target.closest('[data-yes]'); if (y) { const [mi, ai] = y.dataset.yes.split(':').map(Number); accept(mi, ai); toast('Guardado en tu agenda', null, true); }
+    const n = e.target.closest('[data-no]'); if (n) { const [mi, ai] = n.dataset.no.split(':').map(Number); chat.messages[mi].actions[ai].state = 'no'; }
+    const al = e.target.closest('[data-all]'); if (al) { const mi = Number(al.dataset.all); chat.messages[mi].actions.forEach((a, ai) => { if (!a.state) accept(mi, ai); }); toast('Cambios guardados en tu agenda', null, true); }
+    saveChat(); draw();
+  };
+  async function send(text) {
+    text = text.trim(); if (!text || chat.busy) return;
+    chat.messages.push({ role: 'user', content: text }); chat.busy = true; draw();
+    try {
+      const { data: sess } = await store.sb.auth.getSession();
+      const res = await fetch(`${CONFIG.supabaseUrl}/functions/v1/assistant`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sess.session.access_token}`, apikey: CONFIG.supabaseAnonKey },
+        body: JSON.stringify({ messages: chat.messages.map((m) => ({ role: m.role, content: m.content + ((m.actions || []).length ? '\n[Propuestas: ' + m.actions.map((a) => actionLabel(a) + (a.state === 'done' ? ' (aceptada)' : a.state === 'no' ? ' (descartada)' : '')).join('; ') + ']' : '') })), context: agendaContext() }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || 'El asistente no responde ahora mismo.');
+      chat.messages.push({ role: 'assistant', content: out.reply || '', actions: out.actions || [] });
+    } catch (e) {
+      chat.messages.push({ role: 'assistant', content: navigator.onLine ? e.message : 'Sin conexión: el asistente necesita internet.', actions: [] });
+    } finally { chat.busy = false; saveChat(); draw(); }
+  }
+  const f = $('#chat-form', s.el);
+  if (f) { f.onsubmit = (e) => { e.preventDefault(); const i = $('#chat-in', s.el); const v = i.value; i.value = ''; send(v); }; setTimeout(() => $('#chat-in', s.el).focus(), 80); }
+  draw();
 }
 
 // ---------- avisos en pantalla ----------
