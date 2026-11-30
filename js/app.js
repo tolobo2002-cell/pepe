@@ -34,6 +34,7 @@ const P = {
   pin: '<path d="M12 17v5M9 3h6l-1 6 4 3v2H6v-2l4-3z"/>',
   warn: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.01"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   logo: '<rect x="3.5" y="4.5" width="17" height="16" rx="3.5"/><path d="M3.5 9.5h17M8 14.5l2.5 2.5 5-5"/>',
 };
 const I = (n, c = 'i') => `<svg class="${c}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
@@ -200,11 +201,18 @@ function shellHTML() {
     <header class="topbar">
       <h1 id="title"></h1><div class="grow"></div>
       <div class="search ${isMobile() ? 'collapsed' : ''}" id="search">${I('search')}<input id="q" type="search" placeholder="Buscar tareas y eventos" aria-label="Buscar" autocomplete="off"><div class="search-results" id="results" hidden></div></div>
+      <button class="icon-btn m-only" data-go="ajustes" aria-label="Ajustes">${I('gear')}</button>
       ${CONFIG.assistant ? `<button class="btn assist-btn" id="assist" aria-label="Asistente">${I('magic')}<span>Asistente</span></button>` : ''}
     </header>
     <section class="view" id="view"></section>
   </main>
-  <nav class="tabbar" aria-label="Secciones">${nav.map(([v, ic]) => `<button data-go="${v}">${I(ic)}<span>${VIEWS[v]}</span></button>`).join('')}</nav>
+  <nav class="tabbar" aria-label="Secciones">
+    <button data-go="inicio">${I('home')}<span>Inicio</span></button>
+    <button data-go="calendario">${I('cal')}<span>Calendario</span></button>
+    <button class="tab-add" id="tabadd" aria-label="Añadir">${I('plus')}</button>
+    <button data-go="tareas">${I('tasks')}<span>Tareas</span><i class="tab-badge" id="tb-tasks" hidden></i></button>
+    <button data-go="recordatorios">${I('bell')}<span>Avisos</span><i class="tab-badge" id="tb-rem" hidden></i></button>
+  </nav>
   <button class="fab" id="fab" aria-label="Añadir">${I('plus')}</button>
   <div class="toasts" id="toasts" aria-live="polite"></div>
 </div>`;
@@ -215,6 +223,7 @@ function bindShell() {
     const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
   });
   $('#fab').addEventListener('click', () => quickAdd(ctxDefaults()));
+  $('#tabadd').addEventListener('click', () => { navigator.vibrate?.(8); quickAdd(ctxDefaults()); });
   $('#assist')?.addEventListener('click', openAssistant);
   const q = $('#q'), sbox = $('#search');
   q.addEventListener('focus', () => sbox.classList.remove('collapsed'));
@@ -256,7 +265,8 @@ function render() {
   else if (ui.view === 'tareas') v.innerHTML = tasksHTML();
   else if (ui.view === 'recordatorios') v.innerHTML = remindersHTML();
   else if (ui.view === 'ajustes') v.innerHTML = settingsHTML();
-  if (ui.view !== 'calendario') v.scrollTop = scroll;
+  if (ui.view !== 'calendario') v.scrollTop = ui._lastView === ui.view ? scroll : 0;
+  ui._lastView = ui.view;
   bindView(v);
   renderBadges(); renderSync();
   if (ui.q) renderSearch();
@@ -268,6 +278,7 @@ function renderBadges() {
   const nb = $('#nb-tasks'); if (nb) { nb.textContent = late || ''; nb.className = 'badge' + (late ? ' red' : ''); nb.hidden = !late; }
   const rem = D.expand(store.items.filter((i) => i.type === 'reminder'), addDays(t, -30), t).filter((o) => o.status !== 'done' && D.dateTime(o.date, o.start) < new Date()).length;
   const nr = $('#nb-rem'); if (nr) { nr.textContent = rem || ''; nr.hidden = !rem; }
+  const tb = $('#tb-tasks'); if (tb) tb.hidden = !late; const tr = $('#tb-rem'); if (tr) tr.hidden = !rem;
 }
 
 // ---------- fila reutilizable ----------
@@ -285,11 +296,12 @@ function rowHTML(o, opts = {}) {
   if (it.due && it.type === 'task' && !done && !opts.when) meta.push(`<span>Límite ${esc(D.relDay(it.due).toLowerCase())}</span>`);
   const sn = (it.snooze || {})[o.orig]; if (sn && new Date(sn) > new Date()) meta.push(`<span class="pill muted">Pospuesto a las ${new Date(sn).toTimeString().slice(0, 5)}</span>`);
   if (it.example) meta.push('<span class="pill muted">Ejemplo</span>');
-  return `<div class="row ${opts.cls || ''} ${done ? 'done' : ''} ${now ? 'now' : ''}" data-open="${o.key}">
+  const swipe = it.type !== 'event' && opts.actions !== false;
+  return `${swipe ? `<div class="swipe" data-swipe="${o.key}"><span class="sw-bg sw-done">${I('check')}${done ? 'Pendiente' : 'Hecho'}</span><span class="sw-bg sw-later">Mañana${I('arrow')}</span>` : ''}<div class="row ${opts.cls || ''} ${done ? 'done' : ''} ${now ? 'now' : ''}" data-open="${o.key}">
     ${time}<span class="bar" style="background:${colorsFor(o)[0]}"></span>${check}
     <div class="body"><div class="title">${esc(it.title)}</div><div class="meta">${meta.join('')}${priPill(o)}</div></div>
     ${opts.actions !== false ? `<div class="actions">${opts.extra || ''}<button class="icon-btn" data-menu="${o.key}" aria-label="Más opciones">${I('more')}</button></div>` : ''}
-  </div>`;
+  </div>${swipe ? '</div>' : ''}`;
 }
 
 // ---------- INICIO ----------
@@ -370,17 +382,28 @@ function filterChips() {
   ${['urgent', 'high', 'medium', 'low'].map((p) => `<button class="chip" data-fpri="${p}" aria-pressed="${ui.fPri.has(p)}"><i class="cat-dot" style="background:${PRI_COLOR[p]}"></i>${PRI[p]}</button>`).join('')}</div>`;
 }
 function renderCalendar(v) {
+  const nf = ui.fCats.size + ui.fPri.size;
   v.innerHTML = `<div class="cal-head">
-    <h2>${calTitle()}</h2>
+    <h2 data-gotoday title="Volver a hoy" style="cursor:pointer">${calTitle()}</h2>
+    <button class="icon-btn m-only filt-btn ${nf ? 'on' : ''}" data-togglefilters aria-label="Filtros">${I('filter')}${nf ? `<i class="tab-badge n">${nf}</i>` : ''}</button>
     <button class="btn sm" data-today>Hoy</button>
     <button class="icon-btn" data-shift="-1" aria-label="Anterior">${I('left')}</button><button class="icon-btn" data-shift="1" aria-label="Siguiente">${I('right')}</button>
     <div class="grow"></div>
     ${ui.cal === 'day' ? `<button class="btn sm" data-reorg="${ui.cursor}">${I('magic')}<span>Reorganizar</span></button>` : ''}
     <div class="seg" role="group" aria-label="Vista">${[['day', 'Día'], ['week', 'Semana'], ['month', 'Mes']].map(([k, l]) => `<button data-calmode="${k}" aria-pressed="${ui.cal === k}">${l}</button>`).join('')}</div>
-  </div>${filterChips()}<div id="calbody" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>`;
+  </div><div class="filters-wrap ${ui.showFilters ? 'open' : ''}">${filterChips()}</div>${ui.cal === 'day' ? dayStripHTML() : ''}<div id="calbody" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>`;
   const body = $('#calbody', v);
   if (ui.cal === 'month') body.innerHTML = monthHTML();
   else { body.innerHTML = timeGridHTML(ui.cal === 'day' ? [ui.cursor] : Array.from({ length: 7 }, (_, i) => addDays(D.startOfWeek(ui.cursor), i))); positionGrid(body); }
+}
+
+function dayStripHTML() {
+  const t = today(); const start = D.startOfWeek(ui.cursor); const max = store.settings.maxLoadHours || 8;
+  return `<div class="daystrip" id="daystrip">${Array.from({ length: 7 }, (_, i) => {
+    const d = addDays(start, i); const pd = D.parseDate(d); const load = loadMinutes(store.items, d) / 60;
+    const n = D.expand(store.items, d, d).length;
+    return `<button class="ds ${d === ui.cursor ? 'sel' : ''} ${d === t ? 'today' : ''}" data-pickday="${d}"><span class="dn">${WD[i]}</span><span class="dd">${pd.getDate()}</span><i class="${load > max ? 'over' : n ? 'some' : ''}"></i></button>`;
+  }).join('')}</div>`;
 }
 
 function layoutColumn(list) {
@@ -485,7 +508,7 @@ function tasksHTML() {
   ];
   const used = new Set();
   let html = `<div class="toolbar"><div class="seg">${[['pending', 'Pendientes'], ['done', 'Completadas'], ['all', 'Todas']].map(([k, l]) => `<button data-tasktab="${k}" aria-pressed="${ui.taskTab === k}">${l}</button>`).join('')}</div><div class="grow"></div>
-    <button class="btn sm" data-reorg="${t}">${I('magic')}Reorganizar mi día</button></div>${filterChips().replace('cal-filters', 'chips" style="margin-top:8px')}`;
+    <button class="btn sm" data-reorg="${t}">${I('magic')}Reorganizar mi día</button><button class="icon-btn m-only filt-btn ${ui.fCats.size + ui.fPri.size ? 'on' : ''}" data-togglefilters aria-label="Filtros">${I('filter')}</button></div><div class="filters-wrap ${ui.showFilters ? 'open' : ''}">${filterChips().replace('cal-filters', 'chips list-filters" style="margin-top:8px')}</div>`;
   if (ui.taskTab !== 'done') {
     for (const [name, fn, cls] of groups) {
       const g = pend.filter((o) => !used.has(o.key) && fn(o)); g.forEach((o) => used.add(o.key));
@@ -587,7 +610,9 @@ function bindView(v) {
     if ((el = q('[data-new]'))) { quickAdd({ type: el.dataset.new }); return; }
     if ((el = q('[data-clear-examples]'))) { const snaps = store.items.filter((i) => i.example).map(snap); snaps.forEach((s) => store.deleteItem(s.id)); toast('Ejemplos borrados', () => restore(snaps)); return; }
     if ((el = q('[data-cal-day]'))) { ui.cal = 'day'; ui.cursor = el.dataset.calDay; saveUi(); go('calendario'); return; }
-    if ((el = q('[data-today]'))) { ui.cursor = today(); ui.monthSel = today(); render(); return; }
+    if ((el = q('[data-pickday]'))) { ui.cursor = el.dataset.pickday; render(); return; }
+    if ((el = q('[data-togglefilters]'))) { ui.showFilters = !ui.showFilters; render(); return; }
+    if ((el = q('[data-today], [data-gotoday]'))) { ui.cursor = today(); ui.monthSel = today(); render(); return; }
     if ((el = q('[data-shift]'))) { shift(Number(el.dataset.shift)); return; }
     if ((el = q('[data-calmode]'))) { ui.cal = el.dataset.calmode; saveUi(); render(); return; }
     if ((el = q('[data-fcat]'))) { const id = el.dataset.fcat; ui.fCats.has(id) ? ui.fCats.delete(id) : ui.fCats.add(id); render(); return; }
@@ -631,6 +656,37 @@ function bindView(v) {
     if (t.dataset.import !== undefined && t.files?.[0]) importData(t.files[0]);
   };
   bindDrag(v);
+  bindSwipe(v);
+}
+
+// Deslizar una fila: a la derecha la marca como hecha, a la izquierda la pasa a mañana
+function bindSwipe(v) {
+  if (v._swipe) return; v._swipe = true;
+  let st = null;
+  v.addEventListener('touchstart', (e) => {
+    const w = e.target.closest('[data-swipe]'); if (!w || e.target.closest('.actions')) return;
+    const p = e.touches[0]; st = { w, row: w.querySelector('.row'), x: p.clientX, y: p.clientY, dx: 0, lock: null };
+  }, { passive: true });
+  v.addEventListener('touchmove', (e) => {
+    if (!st) return; const p = e.touches[0]; const dx = p.clientX - st.x, dy = p.clientY - st.y;
+    if (st.lock == null) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; st.lock = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; }
+    if (st.lock !== 'x') return;
+    e.preventDefault(); st.dx = Math.max(-140, Math.min(140, dx));
+    st.row.style.transition = 'none'; st.row.style.transform = `translateX(${st.dx}px)`;
+    st.w.classList.toggle('to-done', st.dx > 0); st.w.classList.toggle('to-later', st.dx < 0);
+    st.w.classList.toggle('armed', Math.abs(st.dx) > 80);
+  }, { passive: false });
+  v.addEventListener('touchend', () => {
+    if (!st) return; const { w, row, dx } = st; st = null;
+    row.style.transition = ''; row.style.transform = '';
+    w.classList.remove('armed');
+    if (Math.abs(dx) < 80) { w.classList.remove('to-done', 'to-later'); return; }
+    justDragged = true; setTimeout(() => (justDragged = false), 60);
+    navigator.vibrate?.(12);
+    const o = findOcc(w.dataset.swipe); if (!o) return;
+    if (dx > 0) toggleDone(o);
+    else moveTo(o, addDays(o.date && o.date > today() ? o.date : today(), 1), 'Pasada a mañana');
+  });
 }
 
 // ---------- búsqueda ----------

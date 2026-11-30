@@ -1,5 +1,5 @@
 // Service worker: funciona sin conexión y recibe las notificaciones push
-const VERSION = 'pm-v2';
+const VERSION = 'pm-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'vendor/supabase.js', 'js/app.js', 'js/store.js', 'js/dates.js', 'js/planner.js', 'js/notify.js', 'js/parse.js', 'js/config.js', 'icons/icon-192.png', 'icons/badge.png'];
 
 self.addEventListener('install', (e) => {
